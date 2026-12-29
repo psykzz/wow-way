@@ -47,6 +47,115 @@ local function ParseCoords(msg)
     return x, y
 end
 
+local function NormalizeName(name)
+    return name and name:lower():gsub("%s+", " ") or ""
+end
+
+local function FindMapByName(zoneName)
+    if not C_Map or not C_Map.GetMapInfo then
+        return nil
+    end
+
+    zoneName = strtrim(zoneName):gsub("%s+", " ")
+    local target = NormalizeName(zoneName)
+    if target == "" then
+        return nil
+    end
+
+    local maps = {}
+    local seedIDs = {}
+    local currentMapID = GetCurrentMapID()
+
+    local function AddSeed(mapID)
+        if mapID and not seedIDs[mapID] then
+            seedIDs[mapID] = true
+            maps[#maps + 1] = mapID
+        end
+    end
+
+    AddSeed(currentMapID)
+
+    local mapID = currentMapID
+    while mapID do
+        local info = C_Map.GetMapInfo(mapID)
+        if not info then
+            break
+        end
+        mapID = info.parentMapID
+        AddSeed(mapID)
+    end
+
+    for i = 1, #maps do
+        local mapID = maps[i]
+        if C_Map.GetMapChildrenInfo then
+            local children = C_Map.GetMapChildrenInfo(mapID, nil, true) or {}
+            for _, child in ipairs(children) do
+                AddSeed(child.mapID)
+            end
+        end
+    end
+
+    local matches = {}
+    for i = 1, #maps do
+        local mapID = maps[i]
+        local info = C_Map.GetMapInfo(mapID)
+        if info and NormalizeName(info.name) == target then
+            matches[#matches + 1] = mapID
+        end
+    end
+
+    if #matches == 1 then
+        return matches[1]
+    end
+    return nil, #matches
+end
+
+local function ParseZoneCoords(msg)
+    local numericID, coords = msg:match("^(%d+)%s+(.+)$")
+    if numericID then
+        local x, y = ParseCoords(coords)
+        if x then
+            local mapID = tonumber(numericID)
+            if C_Map and C_Map.GetMapInfo then
+                local info = C_Map.GetMapInfo(mapID)
+                if not info then
+                    print(PREFIX .. "could not find map ID " .. numericID .. ".")
+                    return nil
+                end
+            end
+            return mapID, x, y
+        end
+    end
+
+    local zoneName, xText, yText = msg:match("^(.-)%s+(%d+%.?%d*)%s*,%s*(%d+%.?%d*)$")
+    if not zoneName then
+        zoneName, xText, yText = msg:match("^(.-)%s+(%d+%.?%d*)%s+(%d+%.?%d*)$")
+    end
+    if not zoneName then
+        return nil
+    end
+
+    zoneName = strtrim(zoneName)
+    if zoneName == "" then
+        return nil
+    end
+
+    local mapID, matchCount = FindMapByName(zoneName)
+    if not mapID then
+        if matchCount and matchCount > 1 then
+            print(PREFIX .. "multiple zones match \"" .. zoneName .. "\".")
+        else
+            print(PREFIX .. "could not find a zone named \"" .. zoneName .. "\".")
+        end
+        return nil
+    end
+
+    local x, y = tonumber(xText), tonumber(yText)
+    if x > 1 then x = x / 100 end
+    if y > 1 then y = y / 100 end
+    return mapID, x, y
+end
+
 local function HandleWay(msg)
     msg = strtrim(msg or "")
 
@@ -58,10 +167,16 @@ local function HandleWay(msg)
         return
     end
 
+    local mapID
     local x, y = ParseCoords(msg)
     if not x then
-        print(PREFIX .. "usage: /way x,y  (e.g. /way 45.2,67.8)")
-        return
+        mapID, x, y = ParseZoneCoords(msg)
+        if not mapID then
+            if not msg:match("%d+%.?%d*%s*,?%s*%d+%.?%d*$") then
+                print(PREFIX .. "usage: /way x,y  or /way zone x,y")
+            end
+            return
+        end
     end
 
     if not C_Map or not C_Map.SetUserWaypoint then
@@ -69,10 +184,12 @@ local function HandleWay(msg)
         return
     end
 
-    local mapID = GetCurrentMapID()
     if not mapID then
-        print(PREFIX .. "could not determine your current map.")
-        return
+        mapID = GetCurrentMapID()
+        if not mapID then
+            print(PREFIX .. "could not determine your current map.")
+            return
+        end
     end
 
     local point = MakeMapPoint(mapID, x, y)

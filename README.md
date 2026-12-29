@@ -8,6 +8,8 @@ API that powers retail's built-in map-pin feature.
 
 - `/way x,y` - drop a waypoint pin on your current map at the given
   coordinates (accepts `45.2,67.8`, `45.2 67.8`, or 0-1 fractions).
+- `/way zone x,y` or `/way zone x y` - drop a waypoint pin on a named zone.
+- `/way 1234 10 20` - drop a waypoint pin on map ID `1234`.
 - `/way clear` (or `/way off`) - clear the current waypoint.
 - Only registers `/way` if no other addon (e.g. TomTom) already owns that
   slash command, so it's safe to run alongside other waypoint addons.
